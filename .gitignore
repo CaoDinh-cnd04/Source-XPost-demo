@@ -1,0 +1,40 @@
+# .NET
+**/bin/
+**/obj/
+**/out/
+**/publish/
+*.user
+*.suo
+*.userosscache
+[Dd]ebug/
+[Rr]elease/
+
+# IDE
+.vs/
+.idea/
+*.swp
+
+# JavaScript / frontend
+**/node_modules/
+**/dist/
+**/.vite_custom_cache/
+
+# Env (local secrets / API URLs — use .env.example if needed)
+**/.env
+**/.env.*
+!.env.example
+
+# Project-local build output folders tracked in workspace
+**/build-out-**/
+**/out-build-check/
+**/build-wapi-int/
+**/build-out-inf*/
+
+# Logs & temp
+*.log
+[Tt]emp/
+_tmp/
+
+# OS
+.DS_Store
+Thumbs.db
