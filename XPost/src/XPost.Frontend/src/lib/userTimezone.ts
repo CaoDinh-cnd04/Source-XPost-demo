@@ -7,6 +7,7 @@
 
 const BROWSER_TZ_STORAGE = 'xpost_user_timezone';
 const GEO_TZ_STORAGE = 'xpost_reporting_timezone_geo';
+const GEO_TZ_RETRY_AFTER = 'xpost_geo_tz_retry_after';
 
 /** CustomEvent name — GSC/GA4 có thể lắng nghe để cập nhật khi TZ theo IP về sau. */
 export const REPORTING_TZ_UPDATED_EVENT = 'xpost-reporting-tz-updated';
@@ -21,14 +22,19 @@ export function isValidIanaTimeZone(tz: string): boolean {
   }
 }
 
+function getCachedGeoTimezone(): string | null {
+  try {
+    const cached = typeof localStorage !== 'undefined' ? localStorage.getItem(GEO_TZ_STORAGE) : null;
+    return cached && isValidIanaTimeZone(cached) ? cached : null;
+  } catch {
+    return null;
+  }
+}
+
 /** TZ dùng cho báo cáo: ưu tiên geolocation IP (sau login), không có thì TZ trình duyệt. */
 export function getReportingTimezone(): string {
-  try {
-    const geo = typeof localStorage !== 'undefined' ? localStorage.getItem(GEO_TZ_STORAGE) : null;
-    if (geo && isValidIanaTimeZone(geo)) return geo;
-  } catch {
-    /* ignore */
-  }
+  const geo = getCachedGeoTimezone();
+  if (geo) return geo;
   return detectUserTimezone();
 }
 
@@ -57,12 +63,22 @@ function parseGeoJson(data: unknown): string | null {
  * Thử ipwho.is (root URL) → freeipapi.com. Cache localStorage — không throw.
  */
 export async function syncReportingTimezoneFromGeo(): Promise<string> {
+  const cached = getCachedGeoTimezone();
+  if (cached) return cached;
+
+  // All providers failed recently — don't retry until the backoff expires (24 h)
+  try {
+    const retryAfter = typeof localStorage !== 'undefined' ? localStorage.getItem(GEO_TZ_RETRY_AFTER) : null;
+    if (retryAfter && Date.now() < Number(retryAfter)) return getReportingTimezone();
+  } catch { /* ignore */ }
+
   if (typeof fetch === 'undefined') return getReportingTimezone();
   const ac = new AbortController();
   const tid = typeof window !== 'undefined' ? window.setTimeout(() => ac.abort(), 8000) : 0;
   const opts: RequestInit = { credentials: 'omit', signal: ac.signal };
 
   const tryUrls = ['https://ipwho.is/', 'https://freeipapi.com/api/json/'];
+  let succeeded = false;
 
   try {
     for (const url of tryUrls) {
@@ -73,6 +89,7 @@ export async function syncReportingTimezoneFromGeo(): Promise<string> {
         const id = parseGeoJson(data);
         if (id) {
           localStorage.setItem(GEO_TZ_STORAGE, id);
+          succeeded = true;
           break;
         }
       } catch {
@@ -82,6 +99,14 @@ export async function syncReportingTimezoneFromGeo(): Promise<string> {
   } finally {
     if (tid) window.clearTimeout(tid);
   }
+
+  // Record backoff so we don't hammer failing providers on every page load
+  if (!succeeded) {
+    try {
+      localStorage.setItem(GEO_TZ_RETRY_AFTER, String(Date.now() + 24 * 60 * 60 * 1000));
+    } catch { /* ignore */ }
+  }
+
   return getReportingTimezone();
 }
 

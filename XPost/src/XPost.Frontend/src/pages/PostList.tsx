@@ -77,6 +77,10 @@ export default function PostList() {
     const [postToDelete, setPostToDelete] = useState<string | null>(null);
     const [isDeleting, setIsDeleting] = useState(false);
 
+    // Bulk select
+    const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+    const [isBulkPublishing, setIsBulkPublishing] = useState(false);
+
     const fetchPosts = useCallback(async () => {
         setLoading(true);
         try {
@@ -127,6 +131,41 @@ export default function PostList() {
             setDeleteModalOpen(false);
             setPostToDelete(null);
         }
+    };
+
+    const toggleSelect = (id: string) => {
+        setSelectedIds(prev => {
+            const next = new Set(prev);
+            next.has(id) ? next.delete(id) : next.add(id);
+            return next;
+        });
+    };
+
+    const toggleSelectAll = () => {
+        const allIds = data?.items.map(p => p.id) ?? [];
+        if (selectedIds.size === allIds.length) {
+            setSelectedIds(new Set());
+        } else {
+            setSelectedIds(new Set(allIds));
+        }
+    };
+
+    const handleBulkPublish = async () => {
+        if (selectedIds.size === 0) return;
+        setIsBulkPublishing(true);
+        let success = 0, failed = 0;
+        for (const id of selectedIds) {
+            try {
+                await api.post(`/posts/${id}/publish`);
+                success++;
+            } catch {
+                failed++;
+            }
+        }
+        toast.success(`Đã đăng ${success} bài${failed > 0 ? `, ${failed} lỗi` : ''}.`);
+        setSelectedIds(new Set());
+        fetchPosts();
+        setIsBulkPublishing(false);
     };
 
     return (
@@ -190,6 +229,24 @@ export default function PostList() {
                 </button>
             </div>
 
+            {/* Bulk action toolbar */}
+            {selectedIds.size > 0 && (
+                <div className="bg-blue-50 border border-blue-200 rounded-2xl px-5 py-3 flex items-center justify-between gap-4">
+                    <span className="text-sm font-medium text-blue-700">Đã chọn {selectedIds.size} bài</span>
+                    <div className="flex items-center gap-2">
+                        <button onClick={handleBulkPublish} disabled={isBulkPublishing}
+                            className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-xl hover:bg-blue-700 disabled:opacity-60 transition-colors">
+                            {isBulkPublishing && <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />}
+                            Đăng tất cả ({selectedIds.size})
+                        </button>
+                        <button onClick={() => setSelectedIds(new Set())}
+                            className="px-3 py-2 text-sm text-blue-600 hover:text-blue-800 transition-colors">
+                            Bỏ chọn
+                        </button>
+                    </div>
+                </div>
+            )}
+
             {/* Data Table */}
             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
                 {loading && !data ? (
@@ -211,6 +268,12 @@ export default function PostList() {
                         <table className="min-w-full divide-y divide-gray-100">
                             <thead className="bg-gray-50">
                                 <tr>
+                                    <th scope="col" className="px-4 py-4 w-10">
+                                        <input type="checkbox"
+                                            checked={!!data && data.items.length > 0 && selectedIds.size === data.items.length}
+                                            onChange={toggleSelectAll}
+                                            className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer" />
+                                    </th>
                                     <th scope="col" className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
                                         Ảnh / Nội dung
                                     </th>
@@ -227,7 +290,13 @@ export default function PostList() {
                             </thead>
                             <tbody className="bg-white divide-y divide-gray-100">
                                 {data?.items.map((post) => (
-                                    <tr key={post.id} className="hover:bg-gray-50/50 transition-colors">
+                                    <tr key={post.id} className={`hover:bg-gray-50/50 transition-colors ${selectedIds.has(post.id) ? 'bg-blue-50/40' : ''}`}>
+                                        <td className="px-4 py-4 w-10">
+                                            <input type="checkbox"
+                                                checked={selectedIds.has(post.id)}
+                                                onChange={() => toggleSelect(post.id)}
+                                                className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer" />
+                                        </td>
                                         <td className="px-6 py-4">
                                             <div className="flex items-center">
                                                 <div className="flex-shrink-0 h-14 w-14 bg-gray-100 rounded-lg overflow-hidden border border-gray-200 flex items-center justify-center">

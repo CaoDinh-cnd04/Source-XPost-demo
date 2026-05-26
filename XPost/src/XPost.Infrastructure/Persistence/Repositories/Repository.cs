@@ -32,9 +32,16 @@ public class Repository<T> : IRepository<T> where T : BaseEntity
     }
 
     public async Task<IReadOnlyList<T>> GetAsync(Expression<Func<T, bool>> predicate)
-    {
-        return await _context.Set<T>().Where(predicate).ToListAsync();
-    }
+        => await _context.Set<T>().Where(predicate).ToListAsync();
+
+    public Task<int> CountAsync(Expression<Func<T, bool>> predicate)
+        => _context.Set<T>().CountAsync(predicate);
+
+    public async Task<IReadOnlyList<T>> GetPagedAsync(Expression<Func<T, bool>> predicate, int skip, int take)
+        => await _context.Set<T>().Where(predicate)
+            .OrderByDescending(e => e.CreatedAt)
+            .Skip(skip).Take(take)
+            .ToListAsync();
 
     public async Task<T?> GetByIdAsync(Guid id)
     {

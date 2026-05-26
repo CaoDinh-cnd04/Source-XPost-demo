@@ -27,6 +27,13 @@ public class GetPostByIdQueryHandler : IRequestHandler<GetPostByIdQuery, PostDto
         if (post == null)
             throw new Exception("Post not found");
 
+        var targets = (await _unitOfWork.Repository<PostTarget>().GetAsync(pt => pt.PostId == post.Id)).ToList();
+        var accountIds = targets.Select(t => t.SocialAccountId).Distinct().ToList();
+        var accountDict = accountIds.Count == 0
+            ? new Dictionary<Guid, SocialAccount>()
+            : (await _unitOfWork.Repository<SocialAccount>().GetAsync(a => accountIds.Contains(a.Id)))
+              .ToDictionary(a => a.Id);
+
         return new PostDto
         {
             Id = post.Id,
@@ -50,12 +57,15 @@ public class GetPostByIdQueryHandler : IRequestHandler<GetPostByIdQuery, PostDto
             IsFeatured = post.IsFeatured,
             IsPinned = post.IsPinned,
             AllowComment = post.AllowComment,
-            Targets = (await _unitOfWork.Repository<PostTarget>().GetAsync(pt => pt.PostId == post.Id))
-                .Select(pt => new PostTargetDto
-                {
-                    SocialAccountId = pt.SocialAccountId,
-                    ScheduledTimeUtc = pt.ScheduledTimeUtc
-                }).ToList()
+            Targets = targets.Select(pt => new PostTargetDto
+            {
+                SocialAccountId = pt.SocialAccountId,
+                ScheduledTimeUtc = pt.ScheduledTimeUtc,
+                Status = pt.Status,
+                Platform = accountDict.TryGetValue(pt.SocialAccountId, out var acc) ? acc.Platform : 0,
+                LastError = pt.LastError,
+                PublishedUrl = pt.PublishedUrl
+            }).ToList()
         };
     }
 }

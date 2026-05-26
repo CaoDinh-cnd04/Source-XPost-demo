@@ -53,6 +53,9 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, IdentityR
     public DbSet<GscIndexDailySnapshot> GscIndexDailySnapshots { get; set; } = null!;
     public DbSet<GscUrlIndexHistory> GscUrlIndexHistories { get; set; } = null!;
     public DbSet<AuditLog> AuditLogs { get; set; } = null!;
+    public DbSet<AutoReplyRule> AutoReplyRules { get; set; } = null!;
+    public DbSet<FacebookPostSnapshot> FacebookPostSnapshots { get; set; } = null!;
+    public DbSet<FacebookPostInsightHistory> FacebookPostInsightHistories { get; set; } = null!;
 
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
@@ -78,6 +81,9 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, IdentityR
         builder.Entity<GscUrlIndexRecord>().HasQueryFilter(e => !CurrentTenantId.HasValue || e.TenantId == CurrentTenantId);
         builder.Entity<GscIndexDailySnapshot>().HasQueryFilter(e => !CurrentTenantId.HasValue || e.TenantId == CurrentTenantId);
         builder.Entity<GscUrlIndexHistory>().HasQueryFilter(e => !CurrentTenantId.HasValue || e.TenantId == CurrentTenantId);
+        builder.Entity<AutoReplyRule>().HasQueryFilter(e => !CurrentTenantId.HasValue || e.TenantId == CurrentTenantId);
+        builder.Entity<FacebookPostSnapshot>().HasQueryFilter(e => !CurrentTenantId.HasValue || e.TenantId == CurrentTenantId);
+        builder.Entity<FacebookPostInsightHistory>().HasQueryFilter(e => !CurrentTenantId.HasValue || e.TenantId == CurrentTenantId);
 
 
         // ApplicationUser
@@ -219,6 +225,34 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser, IdentityR
                 .WithMany(sa => sa.PostTargets)
                 .HasForeignKey(e => e.SocialAccountId)
                 .OnDelete(DeleteBehavior.NoAction);
+        });
+
+        builder.Entity<FacebookPostSnapshot>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasDefaultValueSql("newid()");
+            entity.Property(e => e.PageId).HasMaxLength(128);
+            entity.Property(e => e.FacebookPostId).HasMaxLength(128);
+            entity.Property(e => e.Permalink).HasMaxLength(2048);
+            entity.Property(e => e.FullPicture).HasMaxLength(2048);
+            entity.Property(e => e.EstimatedEarnings).HasPrecision(18, 2);
+            entity.HasIndex(e => new { e.SocialAccountId, e.FacebookPostId }).IsUnique();
+            entity.HasOne(e => e.SocialAccount)
+                .WithMany()
+                .HasForeignKey(e => e.SocialAccountId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<FacebookPostInsightHistory>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasDefaultValueSql("newid()");
+            entity.Property(e => e.FacebookPostId).HasMaxLength(128);
+            entity.HasIndex(e => new { e.SocialAccountId, e.FacebookPostId, e.RecordDate }).IsUnique();
+            entity.HasOne(e => e.SocialAccount)
+                .WithMany()
+                .HasForeignKey(e => e.SocialAccountId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         // PostLog

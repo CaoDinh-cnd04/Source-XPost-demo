@@ -379,12 +379,16 @@ export default function MainLayout() {
 
     const isOnGsc = location.pathname === '/marketing/gsc';
     const isOnGa4 = location.pathname === '/marketing/ga4';
+    const isOnSocial = location.pathname === '/social' || location.pathname === '/social/insights';
     const [isGscOpen, setIsGscOpen] = useState(isOnGsc);
     const [isGa4Open, setIsGa4Open] = useState(isOnGa4);
+    const [isSocialOpen, setIsSocialOpen] = useState(isOnSocial);
     useEffect(() => { if (isOnGsc) setIsGscOpen(true); }, [isOnGsc]);
     useEffect(() => { if (isOnGa4) setIsGa4Open(true); }, [isOnGa4]);
+    useEffect(() => { if (isOnSocial) setIsSocialOpen(true); }, [isOnSocial]);
     const activeGscTab = isOnGsc ? (searchParams.get('tab') ?? 'overview') : '';
     const activeGa4Tab = isOnGa4 ? (searchParams.get('tab') ?? 'overview') : '';
+    const activeSocialTab = location.pathname === '/social/insights' ? 'insights' : isOnSocial ? (searchParams.get('tab') ?? 'posts') : '';
     const navigate = useNavigate();
 
     // Lấy thông tin user từ JWT để phần quyền Menu
@@ -795,6 +799,64 @@ export default function MainLayout() {
                             </NavLink>
                         ))}
 
+                        {/* Social accordion */}
+                        <div>
+                            <button
+                                onClick={() => isSidebarCollapsed ? navigate('/social') : setIsSocialOpen(o => !o)}
+                                className={`w-full flex items-center gap-3 p-2.5 rounded-lg transition-all duration-200 group
+                                    ${isOnSocial ? 'bg-white shadow-[0_2px_8px_rgba(0,0,0,0.04)] ring-1 ring-gray-100/80 text-gray-900 font-medium' : 'text-gray-500 hover:bg-black/5 hover:text-gray-900'}`}
+                            >
+                                <div className={`${isSidebarCollapsed ? 'mx-auto' : ''}`}>
+                                    <Icons.Analytics />
+                                </div>
+                                {!isSidebarCollapsed && (
+                                    <>
+                                        <span className="text-sm flex-1 text-left">Social</span>
+                                        <span className={`transition-transform duration-200 ${isSocialOpen ? 'rotate-0' : '-rotate-90'}`}>
+                                            <Icons.ChevronDown />
+                                        </span>
+                                    </>
+                                )}
+                                {isSidebarCollapsed && (
+                                    <div className="absolute left-full ml-4 px-2 py-1 bg-gray-900 text-white text-xs rounded opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity whitespace-nowrap z-50">
+                                        Social
+                                    </div>
+                                )}
+                            </button>
+                            {isSocialOpen && !isSidebarCollapsed && (
+                                <div className="mt-1 flex flex-col">
+                                    {[
+                                        { key: 'posts', label: 'Nội dung', icon: (
+                                            <svg viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4"><path fillRule="evenodd" d="M4 4a2 2 0 012-2h4.586A2 2 0 0112 2.586L15.414 6A2 2 0 0116 7.414V16a2 2 0 01-2 2H6a2 2 0 01-2-2V4z" clipRule="evenodd" /></svg>
+                                        )},
+                                        { key: 'inbox', label: 'Hộp thư', icon: (
+                                            <svg viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4"><path fillRule="evenodd" d="M18 10c0 3.866-3.582 7-8 7a8.841 8.841 0 01-4.083-.98L2 17l1.338-3.123C2.493 12.767 2 11.434 2 10c0-3.866 3.582-7 8-7s8 3.134 8 7zM7 9H5v2h2V9zm8 0h-2v2h2V9zM9 9h2v2H9V9z" clipRule="evenodd" /></svg>
+                                        )},
+                                        { key: 'compose', label: 'Đăng bài', icon: (
+                                            <svg viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4"><path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" /></svg>
+                                        )},
+                                        { key: 'insights', label: 'Insights', icon: (
+                                            <svg viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4"><path d="M2 11a1 1 0 011-1h2a1 1 0 011 1v5a1 1 0 01-1 1H3a1 1 0 01-1-1v-5zm6-4a1 1 0 011-1h2a1 1 0 011 1v9a1 1 0 01-1 1H9a1 1 0 01-1-1V7zm6-3a1 1 0 011-1h2a1 1 0 011 1v12a1 1 0 01-1 1h-2a1 1 0 01-1-1V4z" /></svg>
+                                        )},
+                                    ].map(sub => (
+                                        <NavLink
+                                            key={sub.key}
+                                            to={sub.key === 'insights' ? '/social/insights' : `/social?tab=${sub.key}`}
+                                            className={`flex items-center gap-2.5 mx-1 px-2.5 py-1.5 rounded-full text-[13px] transition-colors
+                                                ${activeSocialTab === sub.key
+                                                    ? 'bg-blue-50 text-blue-700 font-medium'
+                                                    : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'}`}
+                                        >
+                                            <span className={activeSocialTab === sub.key ? 'text-blue-600' : 'text-gray-400'}>
+                                                {sub.icon}
+                                            </span>
+                                            {sub.label}
+                                        </NavLink>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
                         {/* Marketing section */}
                         {!isSidebarCollapsed && (
                             <div className="mt-4 mb-1 px-2.5">
@@ -945,10 +1007,10 @@ export default function MainLayout() {
                 </aside>
 
                 {/* 3. Main Content Area */}
-                <main className="flex-1 flex flex-col p-4 md:p-8 min-w-0">
-                    <div className="max-w-6xl w-full mx-auto">
+                <main className={`flex-1 flex flex-col min-w-0 ${isOnSocial ? 'p-0' : 'p-4 md:p-8'}`}>
+                    <div className={isOnSocial ? 'flex-1 flex flex-col w-full' : 'max-w-6xl w-full mx-auto'}>
                         {/* Breadcrumb + Page Header — hidden on pages that render their own header */}
-                        {!isOnGsc && !isOnGa4 && (
+                        {!isOnGsc && !isOnGa4 && !isOnSocial && location.pathname !== '/social/insights' && (
                             <>
                                 <nav className="flex items-center gap-2 text-xs text-gray-400 mb-2">
                                     <a href="/" className="hover:text-blue-600">Home</a>
@@ -964,13 +1026,13 @@ export default function MainLayout() {
                         )}
 
                         {/* Dynamic Content */}
-                        <div className="min-h-[400px]">
+                        <div className={isOnSocial ? 'flex-1 flex flex-col' : 'min-h-[400px]'}>
                             <Outlet /> {/* Renders the child route components */}
                         </div>
                     </div>
 
-                    {/* 4. Footer */}
-                    <footer className="mt-auto pt-12 pb-6 border-t border-gray-100">
+                    {/* 4. Footer — hidden on social page to avoid extra scroll space */}
+                    <footer className={`mt-auto pt-12 pb-6 border-t border-gray-100 ${isOnSocial ? 'hidden' : ''}`}>
                         <div className="text-center">
                             <p className="text-xs text-gray-400">
                                 &copy; {new Date().getFullYear()} <span className="font-semibold text-gray-600">XPost System</span>. All rights reserved.

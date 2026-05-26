@@ -32,6 +32,13 @@ public class GetActiveSocialAccountsQueryHandler : IRequestHandler<GetActiveSoci
                 Platform = a.Platform,
                 AccountName = a.AccountName,
                 AccountIdentifier = a.AccountIdentifier,
+                AvatarUrl = a.AvatarUrl,
+                ApiBaseUrl = a.ApiBaseUrl,
+                ApiPostEndpoint = a.ApiPostEndpoint,
+                ApiMethod = a.ApiMethod,
+                AuthType = a.AuthType,
+                CustomHeadersJson = a.CustomHeadersJson,
+                FieldMappingJson = a.FieldMappingJson,
                 IsActive = a.IsActive,
                 CreatedAtUtc = a.CreatedAt
             })

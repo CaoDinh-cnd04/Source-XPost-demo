@@ -67,6 +67,7 @@ public static class DependencyInjection
         services.Configure<ZaloSettings>(configuration.GetSection("Zalo"));
         services.Configure<TwitterSettings>(configuration.GetSection("Twitter"));
         services.AddScoped<ISocialPublisher, FacebookPublisher>();
+        services.AddScoped<ISocialPublisher, InstagramPublisher>();
         services.AddScoped<ISocialPublisher, TelegramPublisher>();
         services.AddScoped<ISocialPublisher, ZaloPublisher>();
         services.AddScoped<ISocialPublisher, TwitterPublisher>();
@@ -83,6 +84,10 @@ public static class DependencyInjection
             .UseSqlServerStorage(configuration.GetConnectionString("DefaultConnection"),
                 new SqlServerStorageOptions { SchemaName = "Hangfire" }));
         services.AddHangfireServer(opts => { opts.WorkerCount = 2; });
+
+        // Facebook API Service
+        services.AddSingleton<SocialAuthorCacheService>();
+        services.AddScoped<FacebookApiService>();
 
         // Marketing Services
         services.AddHttpClient<IGoogleAuthService, GoogleAuthService>();
@@ -113,7 +118,7 @@ public static class DependencyInjection
                     ValidateAudience = true,
                     ValidAudience = configuration["Jwt:Audience"],
                     ValidateLifetime = true,
-                    ClockSkew = TimeSpan.Zero
+                    ClockSkew = TimeSpan.FromMinutes(5)
                 };
             });
         }

@@ -20,6 +20,12 @@ import Ga4Report from './pages/marketing/Ga4Report';
 import ReportSchedules from './pages/marketing/ReportSchedules';
 import Alerts from './pages/marketing/Alerts';
 import AuditLog from './pages/marketing/AuditLog';
+import FacebookCallback from './pages/social/FacebookCallback';
+import FacebookManager from './pages/social/FacebookManager';
+import FacebookInsights from './pages/social/FacebookInsights';
+import InstagramManager from './pages/social/InstagramManager';
+import Calendar from './pages/Calendar';
+import MediaLibrary from './pages/MediaLibrary';
 
 function App() {
   const isAuthenticated = !!localStorage.getItem('token');
@@ -30,6 +36,7 @@ function App() {
         {/* Public routes — no layout shell */}
         <Route path="/login" element={isAuthenticated ? <Navigate to="/dashboard" /> : <Login />} />
         <Route path="/marketing/google/callback" element={<GoogleCallback />} />
+        <Route path="/platforms/facebook/callback" element={<FacebookCallback />} />
 
         {/* Authenticated routes — wrapped by MainLayout (MasterPage) */}
         <Route element={isAuthenticated ? <MainLayout /> : <Navigate to="/login" />}>
@@ -38,6 +45,12 @@ function App() {
           <Route path="/posts/create" element={<PostForm />} />
           <Route path="/posts/edit/:id" element={<PostForm />} />
           <Route path="/platforms" element={<SocialAccounts />} />
+          <Route path="/social" element={<FacebookManager />} />
+          <Route path="/social/insights" element={<FacebookInsights />} />
+          <Route path="/platforms/facebook" element={<FacebookManager />} />
+          <Route path="/platforms/instagram" element={<InstagramManager />} />
+          <Route path="/calendar" element={<Calendar />} />
+          <Route path="/media" element={<MediaLibrary />} />
           <Route path="/categories" element={<Categories />} />
           <Route path="/keywords" element={<Keywords />} />
           <Route path="/profile" element={<Profile />} />

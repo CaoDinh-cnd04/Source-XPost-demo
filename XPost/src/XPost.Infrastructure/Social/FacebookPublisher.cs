@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Configuration;
 using XPost.Application.Interfaces;
@@ -26,15 +27,17 @@ public class FacebookPublisher : ISocialPublisher
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<FacebookPublisher> _logger;
     private readonly IConfiguration _configuration;
+    private readonly IWebHostEnvironment _environment;
     private const string GraphApiBase = "https://graph.facebook.com/v21.0";
 
     public int Platform => (int)SocialPlatform.Facebook;
 
-    public FacebookPublisher(IHttpClientFactory httpClientFactory, ILogger<FacebookPublisher> logger, IConfiguration configuration)
+    public FacebookPublisher(IHttpClientFactory httpClientFactory, ILogger<FacebookPublisher> logger, IConfiguration configuration, IWebHostEnvironment environment)
     {
         _httpClientFactory = httpClientFactory;
         _logger = logger;
         _configuration = configuration;
+        _environment = environment;
     }
 
     public async Task<PublishResult> PublishAsync(SocialAccount account, Post post, CancellationToken cancellationToken = default)
@@ -55,16 +58,15 @@ public class FacebookPublisher : ISocialPublisher
             var message = !string.IsNullOrEmpty(post.Content)
                 ? post.Content
                 : post.Title;
+            var linkUrl = string.IsNullOrWhiteSpace(post.Str1) ? null : post.Str1.Trim();
+            var privacy = string.IsNullOrWhiteSpace(post.Str2) ? "public" : post.Str2.Trim();
+            var contentType = string.IsNullOrWhiteSpace(post.Str3) ? "post" : post.Str3.Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(linkUrl) && !message.Contains(linkUrl, StringComparison.OrdinalIgnoreCase))
+                message = $"{message}\n\n{linkUrl}";
 
             var allMedia = new List<MediaItem>();
 
-            // Add Featured Image first
-            if (!string.IsNullOrEmpty(post.FeaturedImageUrl))
-            {
-                allMedia.Add(new MediaItem { Url = post.FeaturedImageUrl, MediaType = "image" });
-            }
-
-            // Parse MediaJson
+            // Parse MediaJson first because it carries the true media type from the uploader.
             if (!string.IsNullOrEmpty(post.MediaJson))
             {
                 try
@@ -81,7 +83,21 @@ public class FacebookPublisher : ISocialPublisher
                 }
             }
 
-            // Clean up URLs to be absolute
+            // Add FeaturedImageUrl only when it is not already in MediaJson. Infer type so videos are not posted as photos.
+            if (!string.IsNullOrEmpty(post.FeaturedImageUrl) &&
+                !allMedia.Any(x => SameMediaUrl(x.Url, post.FeaturedImageUrl)))
+            {
+                allMedia.Add(new MediaItem
+                {
+                    Url = post.FeaturedImageUrl,
+                    MediaType = InferMediaType(post.FeaturedImageUrl)
+                });
+            }
+
+            foreach (var item in allMedia)
+                item.MediaType = NormalizeMediaType(item.MediaType, item.Url);
+
+            // Clean up URLs to be absolute for external URL publishing.
             var baseUrl = _configuration["AppConfig:ApiBaseUrl"]?.TrimEnd('/');
             foreach (var item in allMedia)
             {
@@ -92,7 +108,10 @@ public class FacebookPublisher : ISocialPublisher
             }
 
             // Make distinct by URL
-            var distinctMedia = allMedia.GroupBy(x => x.Url).Select(g => g.First()).ToList();
+            var distinctMedia = allMedia
+                .GroupBy(x => NormalizeUrlForCompare(x.Url))
+                .Select(g => g.OrderByDescending(x => x.MediaType.Equals("video", StringComparison.OrdinalIgnoreCase)).First())
+                .ToList();
 
             var videos = distinctMedia.Where(x => x.MediaType == "video").ToList();
             var images = distinctMedia.Where(x => x.MediaType == "image").ToList();
@@ -101,24 +120,24 @@ public class FacebookPublisher : ISocialPublisher
             // (Facebook Graph API does not natively support mixing photos and videos in standard feed posts easily)
             if (videos.Count > 0)
             {
-                return await PublishVideoPostAsync(client, pageId, accessToken, message, videos.First().Url, cancellationToken);
+                return await PublishVideoPostAsync(client, pageId, accessToken, message, videos.First().Url, privacy, contentType, cancellationToken);
             }
 
             // Priority 2: Multiple images (Max 10)
             if (images.Count > 1)
             {
                 var topImages = images.Take(10).Select(x => x.Url).ToList();
-                return await PublishMultiPhotoPostAsync(client, pageId, accessToken, message, topImages, cancellationToken);
+                return await PublishMultiPhotoPostAsync(client, pageId, accessToken, message, topImages, privacy, cancellationToken);
             }
 
             // Priority 3: Single image
             if (images.Count == 1)
             {
-                return await PublishPhotoPostAsync(client, pageId, accessToken, message, images.First().Url, cancellationToken);
+                return await PublishPhotoPostAsync(client, pageId, accessToken, message, images.First().Url, privacy, cancellationToken);
             }
 
             // Priority 4: Text only
-            return await PublishTextPostAsync(client, pageId, accessToken, message, cancellationToken);
+            return await PublishTextPostAsync(client, pageId, accessToken, message, linkUrl, privacy, cancellationToken);
         }
         catch (Exception ex)
         {
@@ -128,7 +147,7 @@ public class FacebookPublisher : ISocialPublisher
     }
 
     private async Task<PublishResult> PublishTextPostAsync(
-        HttpClient client, string pageId, string accessToken, string message, CancellationToken ct)
+        HttpClient client, string pageId, string accessToken, string message, string? linkUrl, string privacy, CancellationToken ct)
     {
         var url = $"{GraphApiBase}/{pageId}/feed";
         var payload = new Dictionary<string, string>
@@ -136,6 +155,9 @@ public class FacebookPublisher : ISocialPublisher
             ["message"] = message,
             ["access_token"] = accessToken
         };
+        if (!string.IsNullOrWhiteSpace(linkUrl))
+            payload["link"] = linkUrl;
+        ApplyPrivacy(payload, privacy);
 
         var response = await client.PostAsync(url, new FormUrlEncodedContent(payload), ct);
         var json = await response.Content.ReadAsStringAsync(ct);
@@ -156,15 +178,40 @@ public class FacebookPublisher : ISocialPublisher
     }
 
     private async Task<PublishResult> PublishPhotoPostAsync(
-        HttpClient client, string pageId, string accessToken, string message, string imageUrl, CancellationToken ct)
+        HttpClient client, string pageId, string accessToken, string message, string imageUrl, string privacy, CancellationToken ct)
     {
         var url = $"{GraphApiBase}/{pageId}/photos";
+        if (TryResolveLocalUploadPath(imageUrl, out var localPath))
+        {
+            using var form = new MultipartFormDataContent();
+            form.Add(new StringContent(message), "message");
+            form.Add(new StringContent(accessToken), "access_token");
+            ApplyPrivacy(form, privacy);
+            await using var stream = File.OpenRead(localPath);
+            form.Add(new StreamContent(stream), "source", Path.GetFileName(localPath));
+
+            var uploadResponse = await client.PostAsync(url, form, ct);
+            var uploadJson = await uploadResponse.Content.ReadAsStringAsync(ct);
+            if (!uploadResponse.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("Facebook local photo API error: {StatusCode} — {Body}", uploadResponse.StatusCode, uploadJson);
+                return PublishResult.Fail($"Facebook: {ExtractErrorMessage(uploadJson)}");
+            }
+
+            var uploadResult = JsonSerializer.Deserialize<JsonElement>(uploadJson);
+            var localPostId = uploadResult.TryGetProperty("post_id", out var localPid)
+                ? localPid.GetString()
+                : uploadResult.TryGetProperty("id", out var localId) ? localId.GetString() : null;
+            return PublishResult.Ok($"https://www.facebook.com/{localPostId}", localPostId);
+        }
+
         var payload = new Dictionary<string, string>
         {
             ["message"] = message,
             ["url"] = imageUrl,
             ["access_token"] = accessToken
         };
+        ApplyPrivacy(payload, privacy);
 
         var response = await client.PostAsync(url, new FormUrlEncodedContent(payload), ct);
         var json = await response.Content.ReadAsStringAsync(ct);
@@ -188,7 +235,7 @@ public class FacebookPublisher : ISocialPublisher
     }
 
     private async Task<PublishResult> PublishMultiPhotoPostAsync(
-        HttpClient client, string pageId, string accessToken, string message, List<string> imageUrls, CancellationToken ct)
+        HttpClient client, string pageId, string accessToken, string message, List<string> imageUrls, string privacy, CancellationToken ct)
     {
         var uploadedPhotoIds = new List<string>();
 
@@ -196,15 +243,29 @@ public class FacebookPublisher : ISocialPublisher
         foreach (var url in imageUrls)
         {
             var uploadUrl = $"{GraphApiBase}/{pageId}/photos";
-            var payload = new Dictionary<string, string>
+            HttpResponseMessage res;
+            string json;
+            if (TryResolveLocalUploadPath(url, out var localPath))
             {
-                ["url"] = url,
-                ["published"] = "false",
-                ["access_token"] = accessToken
-            };
-
-            var res = await client.PostAsync(uploadUrl, new FormUrlEncodedContent(payload), ct);
-            var json = await res.Content.ReadAsStringAsync(ct);
+                using var form = new MultipartFormDataContent();
+                form.Add(new StringContent("false"), "published");
+                form.Add(new StringContent(accessToken), "access_token");
+                await using var stream = File.OpenRead(localPath);
+                form.Add(new StreamContent(stream), "source", Path.GetFileName(localPath));
+                res = await client.PostAsync(uploadUrl, form, ct);
+                json = await res.Content.ReadAsStringAsync(ct);
+            }
+            else
+            {
+                var payload = new Dictionary<string, string>
+                {
+                    ["url"] = url,
+                    ["published"] = "false",
+                    ["access_token"] = accessToken
+                };
+                res = await client.PostAsync(uploadUrl, new FormUrlEncodedContent(payload), ct);
+                json = await res.Content.ReadAsStringAsync(ct);
+            }
 
             if (res.IsSuccessStatusCode)
             {
@@ -232,6 +293,7 @@ public class FacebookPublisher : ISocialPublisher
             ["message"] = message,
             ["access_token"] = accessToken
         };
+        ApplyPrivacy(dict, privacy);
 
         // Graph API requires an array of JSON objects for attached_media
         // E.g. attached_media=[{"media_fbid":"123"}, {"media_fbid":"456"}]
@@ -257,15 +319,41 @@ public class FacebookPublisher : ISocialPublisher
     }
 
     private async Task<PublishResult> PublishVideoPostAsync(
-        HttpClient client, string pageId, string accessToken, string message, string videoUrl, CancellationToken ct)
+        HttpClient client, string pageId, string accessToken, string message, string videoUrl, string privacy, string contentType, CancellationToken ct)
     {
         var url = $"{GraphApiBase}/{pageId}/videos";
+        if (TryResolveLocalUploadPath(videoUrl, out var localPath))
+        {
+            using var form = new MultipartFormDataContent();
+            form.Add(new StringContent(message), "description");
+            form.Add(new StringContent(accessToken), "access_token");
+            ApplyPrivacy(form, privacy);
+            await using var stream = File.OpenRead(localPath);
+            form.Add(new StreamContent(stream), "source", Path.GetFileName(localPath));
+
+            var uploadResponse = await client.PostAsync(url, form, ct);
+            var uploadJson = await uploadResponse.Content.ReadAsStringAsync(ct);
+            if (!uploadResponse.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("Facebook local video API error: {StatusCode} — {Body}", uploadResponse.StatusCode, uploadJson);
+                return PublishResult.Fail($"Facebook: {ExtractErrorMessage(uploadJson)}");
+            }
+
+            var uploadResult = JsonSerializer.Deserialize<JsonElement>(uploadJson);
+            var localVideoId = uploadResult.TryGetProperty("id", out var localId) ? localId.GetString() : null;
+            var localPublishedUrl = contentType is "reel" or "bulk_reel" or "crosspost_reel"
+                ? $"https://www.facebook.com/reel/{localVideoId}"
+                : $"https://www.facebook.com/{pageId}/videos/{localVideoId}";
+            return PublishResult.Ok(localPublishedUrl, localVideoId);
+        }
+
         var payload = new Dictionary<string, string>
         {
             ["description"] = message,
             ["file_url"] = videoUrl,
             ["access_token"] = accessToken
         };
+        ApplyPrivacy(payload, privacy);
 
         var response = await client.PostAsync(url, new FormUrlEncodedContent(payload), ct);
         var json = await response.Content.ReadAsStringAsync(ct);
@@ -280,7 +368,9 @@ public class FacebookPublisher : ISocialPublisher
         var result = JsonSerializer.Deserialize<JsonElement>(json);
         var videoId = result.TryGetProperty("id", out var idProp) ? idProp.GetString() : null;
 
-        var publishedUrl = $"https://www.facebook.com/{pageId}/videos/{videoId}";
+        var publishedUrl = contentType is "reel" or "bulk_reel" or "crosspost_reel"
+            ? $"https://www.facebook.com/reel/{videoId}"
+            : $"https://www.facebook.com/{pageId}/videos/{videoId}";
 
         _logger.LogInformation("Published video post to Facebook page {PageId}, video ID: {VideoId}", pageId, videoId);
         return PublishResult.Ok(publishedUrl, videoId);
@@ -314,5 +404,75 @@ public class FacebookPublisher : ISocialPublisher
         }
         catch { }
         return "Unknown Facebook API error";
+    }
+
+    private void ApplyPrivacy(Dictionary<string, string> payload, string? overridePrivacy)
+    {
+        var privacy = (overridePrivacy ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(privacy)) return;
+        if (privacy.Equals("unpublished", StringComparison.OrdinalIgnoreCase) ||
+            privacy.Equals("private", StringComparison.OrdinalIgnoreCase))
+        {
+            payload["published"] = "false";
+            return;
+        }
+    }
+
+    private static void ApplyPrivacy(MultipartFormDataContent payload, string? overridePrivacy)
+    {
+        var privacy = (overridePrivacy ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(privacy)) return;
+        if (privacy.Equals("unpublished", StringComparison.OrdinalIgnoreCase) ||
+            privacy.Equals("private", StringComparison.OrdinalIgnoreCase))
+        {
+            payload.Add(new StringContent("false"), "published");
+        }
+    }
+
+    private bool TryResolveLocalUploadPath(string url, out string path)
+    {
+        path = string.Empty;
+        var localPath = url;
+        if (Uri.TryCreate(url, UriKind.Absolute, out var absoluteUri))
+        {
+            var configuredBase = _configuration["AppConfig:ApiBaseUrl"];
+            var isConfiguredApi = Uri.TryCreate(configuredBase, UriKind.Absolute, out var apiUri) &&
+                                  string.Equals(absoluteUri.Host, apiUri.Host, StringComparison.OrdinalIgnoreCase) &&
+                                  absoluteUri.Port == apiUri.Port;
+            if (!absoluteUri.IsLoopback && !isConfiguredApi) return false;
+            localPath = absoluteUri.LocalPath;
+        }
+
+        if (!localPath.StartsWith("/uploads/", StringComparison.OrdinalIgnoreCase)) return false;
+        var wwwRoot = _environment.WebRootPath ?? Path.Combine(_environment.ContentRootPath, "wwwroot");
+        var candidate = Path.GetFullPath(Path.Combine(wwwRoot, Uri.UnescapeDataString(localPath.TrimStart('/').Replace('/', Path.DirectorySeparatorChar))));
+        var root = Path.GetFullPath(wwwRoot);
+        if (!candidate.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(candidate)) return false;
+        path = candidate;
+        return true;
+    }
+
+    private static bool SameMediaUrl(string left, string right) =>
+        string.Equals(NormalizeUrlForCompare(left), NormalizeUrlForCompare(right), StringComparison.OrdinalIgnoreCase);
+
+    private static string NormalizeUrlForCompare(string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return uri.LocalPath;
+        return url;
+    }
+
+    private static string NormalizeMediaType(string mediaType, string url)
+    {
+        if (mediaType.Equals("video", StringComparison.OrdinalIgnoreCase)) return "video";
+        if (mediaType.Equals("image", StringComparison.OrdinalIgnoreCase)) return "image";
+        return InferMediaType(url);
+    }
+
+    private static string InferMediaType(string url)
+    {
+        var path = Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.LocalPath : url;
+        var ext = Path.GetExtension(path).ToLowerInvariant();
+        return ext is ".mp4" or ".mov" or ".m4v" or ".webm" or ".avi" ? "video" : "image";
     }
 }

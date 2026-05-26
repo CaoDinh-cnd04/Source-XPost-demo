@@ -60,7 +60,7 @@ public class PostPublisherService : BackgroundService
         var pendingTargets = await targetRepo.GetAsync(t =>
             t.Status == (int)PostTargetStatus.Pending
             && !t.IsProcessing
-            && t.ScheduledTimeUtc <= DateTime.Now
+            && t.ScheduledTimeUtc <= DateTime.UtcNow
             && t.RetryCount < MaxRetries);
 
         if (!pendingTargets.Any()) return;
@@ -78,7 +78,7 @@ public class PostPublisherService : BackgroundService
                 {
                     target.Status = (int)PostTargetStatus.Failed;
                     target.LastError = "Post or social account not found or disabled.";
-                    target.ProcessedAtUtc = DateTime.Now;
+                    target.ProcessedAtUtc = DateTime.UtcNow;
                     await targetRepo.UpdateAsync(target);
                     continue;
                 }
@@ -88,7 +88,7 @@ public class PostPublisherService : BackgroundService
                 {
                     target.Status = (int)PostTargetStatus.Failed;
                     target.LastError = $"No publisher available for platform {account.Platform}.";
-                    target.ProcessedAtUtc = DateTime.Now;
+                    target.ProcessedAtUtc = DateTime.UtcNow;
                     await targetRepo.UpdateAsync(target);
                     continue;
                 }
@@ -103,7 +103,7 @@ public class PostPublisherService : BackgroundService
                 var result = await publisher.PublishAsync(account, post, ct);
 
                 target.IsProcessing = false;
-                target.ProcessedAtUtc = DateTime.Now;
+                target.ProcessedAtUtc = DateTime.UtcNow;
 
                 if (result.Success)
                 {
@@ -141,7 +141,7 @@ public class PostPublisherService : BackgroundService
                     ResponseMessage = result.PublishedUrl,
                     ErrorMessage = result.ErrorMessage,
                     RetryCount = target.RetryCount,
-                    CreatedAt = DateTime.Now
+                    CreatedAt = DateTime.UtcNow
                 });
 
                 await targetRepo.UpdateAsync(target);

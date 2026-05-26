@@ -6,6 +6,7 @@
 *.user
 *.suo
 *.userosscache
+*.lscache
 [Dd]ebug/
 [Rr]elease/
 
@@ -24,6 +25,11 @@
 **/.env.*
 !.env.example
 
+# ASP.NET local secrets — never commit real keys
+**/appsettings.Development.json
+**/appsettings.Production.json
+**/appsettings.Local.json
+
 # Project-local build output folders tracked in workspace
 **/build-out-**/
 **/out-build-check/
@@ -34,6 +40,7 @@
 *.log
 [Tt]emp/
 _tmp/
+**/wwwroot/uploads/
 
 # OS
 .DS_Store
